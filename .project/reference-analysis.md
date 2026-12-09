@@ -1,0 +1,4 @@
+# Reference review
+Inspected kathysdoxies.com homepage and shop screenshots, plus homepage, shop and individual /product/bella content. Reference uses a centered logo above a separate navigation row, wide photographic homepage cover with left-aligned text, constrained approximately 920px content, simple four-column portrait puppy grid, image/text introduction, reviews and contrasting CTA bands. Header and listing background are white, text dark, buttons dark with warm accents.
+
+The accessible /about-us/, /contact-us/ and /faq/ URLs returned shared site chrome and no meaningful content; their layouts are adapted editorial pages rather than purported reproductions. Kattypups uses the brief's serif typography and warm neutral palette, retains the centered two-level navigation and generous photography proportions, and omits the reference’s shopping/account systems. No reference content or photos are used. All owner content awaiting supply is clearly labeled.
