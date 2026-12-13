@@ -59,6 +59,50 @@ describe("Local inquiry delivery configuration", () => {
     expect(emailPayload.to).toEqual(["berrydoxies@gmail.com"]);
   });
 
+  it("uses Cloudflare bindings from request.runtime.cloudflare.env", async () => {
+    const resendFetch = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(new Response('{"id":"test-email"}', { status: 200 }));
+    vi.stubGlobal("fetch", resendFetch);
+
+    const request = new Request("http://localhost/api/inquiries", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        name: "Test Adopter",
+        email: "adopter@example.com",
+        country: "Canada",
+        city: "Toronto",
+        puppy: "Teddy",
+        message: "Testing Cloudflare runtime bindings.",
+      }),
+    });
+    Object.defineProperty(request, "runtime", {
+      value: {
+        cloudflare: {
+          env: {
+            RESEND_API_KEY: "re_runtime_test",
+            INQUIRY_FROM_EMAIL: "inquiries@berrydoxies.com",
+            TO_EMAIL: "berrydoxies@gmail.com",
+          },
+        },
+      },
+    });
+
+    const response = await server.fetch(request, undefined, {});
+
+    expect(response.status).toBe(200);
+    const [url, options] = resendFetch.mock.calls[0] ?? [];
+    expect(url).toBe("https://api.resend.com/emails");
+    expect(new Headers(options?.headers).get("authorization")).toBe("Bearer re_runtime_test");
+    const emailPayload = JSON.parse(String(options?.body)) as {
+      from?: string;
+      to?: string[];
+    };
+    expect(emailPayload.from).toBe("inquiries@berrydoxies.com");
+    expect(emailPayload.to).toEqual(["berrydoxies@gmail.com"]);
+  });
+
   it("explains Resend test-sender recipient restrictions without exposing provider errors", async () => {
     process.env.RESEND_API_KEY = "re_test_local_only";
     process.env.INQUIRY_FROM_EMAIL = "onboarding@resend.dev";

@@ -47,6 +47,16 @@ function readStringBinding(env: unknown, key: string): string | undefined {
   return undefined;
 }
 
+function readCloudflareEnv(request: Request): unknown {
+  const runtime = Reflect.get(request, "runtime");
+  if (typeof runtime !== "object" || runtime === null) return undefined;
+
+  const cloudflare = Reflect.get(runtime, "cloudflare");
+  if (typeof cloudflare !== "object" || cloudflare === null) return undefined;
+
+  return Reflect.get(cloudflare, "env");
+}
+
 function readStringField(body: Record<string, unknown>, key: keyof Inquiry): string {
   const value = body[key];
   return typeof value === "string" ? value : "";
@@ -200,7 +210,7 @@ export default {
   async fetch(request: Request, env: unknown, ctx: unknown) {
     try {
       if (new URL(request.url).pathname === "/api/inquiries") {
-        return await handleInquiryRequest(request, env);
+        return await handleInquiryRequest(request, env ?? readCloudflareEnv(request));
       }
 
       const handler = await getServerEntry();
