@@ -75,9 +75,19 @@ function readProcessEnv(): unknown {
   return Reflect.get(processObject, "env");
 }
 
+async function readCloudflareWorkersEnv(): Promise<unknown> {
+  try {
+    const cloudflareWorkersSpecifier = "cloudflare:workers";
+    const workersModule = await import(cloudflareWorkersSpecifier);
+    return Reflect.get(workersModule, "env");
+  } catch {
+    return undefined;
+  }
+}
+
 const inquiryEnvSourceKeys = ["RESEND_API_KEY", "INQUIRY_FROM_EMAIL", "TO_EMAIL"] as const;
 
-function resolveInquiryEnv(request: Request, env: unknown, ctx: unknown) {
+async function resolveInquiryEnv(request: Request, env: unknown, ctx: unknown) {
   const sources = [
     { label: "env", value: env },
     { label: "request.runtime.cloudflare.env", value: readCloudflareEnv(request) },
@@ -88,6 +98,10 @@ function resolveInquiryEnv(request: Request, env: unknown, ctx: unknown) {
       value: readCloudflareEnvFromContainer(globalThis),
     },
     { label: "globalThis.env", value: readEnvProperty(globalThis) },
+    {
+      label: "cloudflare:workers.env",
+      value: await readCloudflareWorkersEnv(),
+    },
     { label: "process.env", value: readProcessEnv() },
   ];
 
@@ -174,7 +188,7 @@ async function handleInquiryRequest(
     return jsonResponse(400, { error: "Choose a puppy from the available list." });
   }
 
-  const resolvedEnv = resolveInquiryEnv(request, env, ctx);
+  const resolvedEnv = await resolveInquiryEnv(request, env, ctx);
   const apiKey = resolvedEnv.apiKey;
   const from = resolvedEnv.from;
   const recipient = resolvedEnv.recipient;

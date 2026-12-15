@@ -89,7 +89,7 @@ describe("Local inquiry delivery configuration", () => {
       },
     });
 
-    const response = await server.fetch(request, undefined, {});
+    const response = await server.fetch(request, { RESEND_API_KEY: "   " }, {});
 
     expect(response.status).toBe(200);
     const [url, options] = resendFetch.mock.calls[0] ?? [];
