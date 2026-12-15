@@ -36,12 +36,10 @@ function jsonResponse(status: number, payload: Record<string, unknown>, headers?
 function readStringBinding(env: unknown, key: string): string | undefined {
   if (typeof env === "object" && env !== null) {
     const value = Reflect.get(env, key);
-    if (typeof value === "string") return value;
-  }
-
-  if (import.meta.env.DEV && typeof process !== "undefined") {
-    const value = process.env[key];
-    return typeof value === "string" ? value : undefined;
+    if (typeof value === "string") {
+      const trimmedValue = value.trim();
+      if (trimmedValue) return trimmedValue;
+    }
   }
 
   return undefined;
@@ -57,12 +55,69 @@ function readCloudflareEnv(request: Request): unknown {
   return Reflect.get(cloudflare, "env");
 }
 
+function readEnvProperty(container: unknown): unknown {
+  if (typeof container !== "object" || container === null) return undefined;
+  return Reflect.get(container, "env");
+}
+
+function readCloudflareEnvFromContainer(container: unknown): unknown {
+  if (typeof container !== "object" || container === null) return undefined;
+
+  const cloudflare = Reflect.get(container, "cloudflare");
+  if (typeof cloudflare !== "object" || cloudflare === null) return undefined;
+
+  return Reflect.get(cloudflare, "env");
+}
+
+function readProcessEnv(): unknown {
+  const processObject = Reflect.get(globalThis, "process");
+  if (typeof processObject !== "object" || processObject === null) return undefined;
+  return Reflect.get(processObject, "env");
+}
+
+const inquiryEnvSourceKeys = ["RESEND_API_KEY", "INQUIRY_FROM_EMAIL", "TO_EMAIL"] as const;
+
+function resolveInquiryEnv(request: Request, env: unknown, ctx: unknown) {
+  const sources = [
+    { label: "env", value: env },
+    { label: "request.runtime.cloudflare.env", value: readCloudflareEnv(request) },
+    { label: "ctx.cloudflare.env", value: readCloudflareEnvFromContainer(ctx) },
+    { label: "ctx.env", value: readEnvProperty(ctx) },
+    {
+      label: "globalThis.cloudflare.env",
+      value: readCloudflareEnvFromContainer(globalThis),
+    },
+    { label: "globalThis.env", value: readEnvProperty(globalThis) },
+    { label: "process.env", value: readProcessEnv() },
+  ];
+
+  const resolveKey = (key: (typeof inquiryEnvSourceKeys)[number]): string | undefined => {
+    for (const source of sources) {
+      const value = readStringBinding(source.value, key);
+      if (value) return value;
+    }
+    return undefined;
+  };
+
+  return {
+    apiKey: resolveKey("RESEND_API_KEY"),
+    from: resolveKey("INQUIRY_FROM_EMAIL"),
+    recipient: resolveKey("TO_EMAIL") || site.email,
+    checkedSources: sources.map((source) => source.label),
+    checkedSourceKeys: [...inquiryEnvSourceKeys],
+  };
+}
+
 function readStringField(body: Record<string, unknown>, key: keyof Inquiry): string {
   const value = body[key];
   return typeof value === "string" ? value : "";
 }
 
-async function handleInquiryRequest(request: Request, env: unknown): Promise<Response> {
+async function handleInquiryRequest(
+  request: Request,
+  env: unknown,
+  ctx: unknown,
+): Promise<Response> {
   if (request.method !== "POST") {
     return jsonResponse(405, { error: "Use POST to submit an inquiry." }, { allow: "POST" });
   }
@@ -119,12 +174,24 @@ async function handleInquiryRequest(request: Request, env: unknown): Promise<Res
     return jsonResponse(400, { error: "Choose a puppy from the available list." });
   }
 
-  const apiKey = readStringBinding(env, "RESEND_API_KEY")?.trim();
-  const from = readStringBinding(env, "INQUIRY_FROM_EMAIL")?.trim();
-  const recipient = readStringBinding(env, "TO_EMAIL")?.trim() || site.email;
+  const resolvedEnv = resolveInquiryEnv(request, env, ctx);
+  const apiKey = resolvedEnv.apiKey;
+  const from = resolvedEnv.from;
+  const recipient = resolvedEnv.recipient;
   if (!apiKey || !from) {
+    console.error("Inquiry email configuration is incomplete", {
+      hasApiKey: Boolean(apiKey),
+      hasFrom: Boolean(from),
+      sourceKeys: resolvedEnv.checkedSourceKeys,
+      checkedSources: resolvedEnv.checkedSources,
+    });
+    const missing = [
+      ...(!apiKey ? ["RESEND_API_KEY"] : []),
+      ...(!from ? ["INQUIRY_FROM_EMAIL"] : []),
+    ];
     return jsonResponse(503, {
       error: "Email delivery is not configured. Please try again later.",
+      missing,
     });
   }
 
@@ -155,14 +222,23 @@ async function handleInquiryRequest(request: Request, env: unknown): Promise<Res
   }
 
   if (!providerResponse.ok) {
-    console.error("Email provider rejected an inquiry", providerResponse.status);
+    const resendErrorText = await providerResponse.text().catch(() => "");
+    console.error("Email provider rejected an inquiry", providerResponse.status, resendErrorText);
+    const resendDetails = {
+      resendStatus: providerResponse.status,
+      ...(resendErrorText ? { resendError: resendErrorText.slice(0, 300) } : {}),
+    };
     if (providerResponse.status === 403) {
       return jsonResponse(502, {
         error:
           "Resend rejected the sender or recipient. With onboarding@resend.dev, TO_EMAIL must match the verified email on your Resend account; otherwise, verify a sender domain in Resend.",
+        ...resendDetails,
       });
     }
-    return jsonResponse(502, { error: "The inquiry could not be sent. Please try again later." });
+    return jsonResponse(502, {
+      error: "The inquiry could not be sent. Please try again later.",
+      ...resendDetails,
+    });
   }
 
   return jsonResponse(200, { message: "Your inquiry was sent successfully." });
@@ -210,7 +286,7 @@ export default {
   async fetch(request: Request, env: unknown, ctx: unknown) {
     try {
       if (new URL(request.url).pathname === "/api/inquiries") {
-        return await handleInquiryRequest(request, env ?? readCloudflareEnv(request));
+        return await handleInquiryRequest(request, env, ctx);
       }
 
       const handler = await getServerEntry();
